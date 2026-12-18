@@ -120,9 +120,9 @@ def login():
         return redirect(url_for('index'))
     users = User.query.order_by(User.role.desc(), User.last_name).all()
     if request.method == 'POST':
-        user_id = request.form.get('user_id')
-        if user_id:
-            user = db.session.get(User, int(user_id))
+        user_id = request.form.get('user_id', type=int)
+        if user_id and 0 < user_id < 2**63:
+            user = db.session.get(User, user_id)
             if user:
                 login_user(user)
                 flash(f'Привет, {user.first_name}! {user.avatar_emoji}', 'success')
@@ -229,6 +229,14 @@ def teacher_gradebook():
                            period=period)
 
 
+def valid_grade_target(student_id, subject_id):
+    if not all(0 < key < 2**63 for key in (student_id, subject_id)):
+        return False
+    student = db.session.get(User, student_id)
+    return (student is not None and student.role == 'student'
+            and db.session.get(Subject, subject_id) is not None)
+
+
 @app.route('/teacher/grade/add', methods=['POST'])
 @login_required
 def add_grade():
@@ -241,7 +249,8 @@ def add_grade():
     date_str = request.form.get('date', '')
     comment = request.form.get('comment', '')
 
-    if not all([student_id, subject_id, value]) or not (1 <= value <= 5):
+    if (not all([student_id, subject_id, value]) or not 1 <= value <= 5
+            or not valid_grade_target(student_id, subject_id)):
         flash('Ошибка в данных оценки ❌', 'error')
         return redirect(url_for('teacher_gradebook', subject_id=subject_id))
 
@@ -271,10 +280,12 @@ def edit_grade(grade_id):
         return jsonify({'error': 'not found'}), 404
 
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'invalid data'}), 400
     new_value = data.get('value') or request.form.get('value', type=int)
 
     try:
-        new_value = int(new_value)
+        new_value = int(str(new_value))
     except (TypeError, ValueError):
         new_value = None
 
@@ -318,6 +329,8 @@ def api_grade_cell():
         return jsonify({'error': 'forbidden'}), 403
 
     data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({'error': 'invalid data'}), 400
     student_id = data.get('student_id')
     subject_id = data.get('subject_id')
     date_str = data.get('date')
@@ -327,15 +340,19 @@ def api_grade_cell():
         return jsonify({'error': 'missing data'}), 400
 
     try:
-        value = int(value)
+        value = int(str(value))
+        student_id = int(str(student_id))
+        subject_id = int(str(subject_id))
     except (TypeError, ValueError):
         return jsonify({'error': 'invalid value'}), 400
+    if not valid_grade_target(student_id, subject_id):
+        return jsonify({'error': 'invalid student or subject'}), 400
     if not 1 <= value <= 5:
         return jsonify({'error': 'invalid value'}), 400
 
     try:
         grade_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-    except ValueError:
+    except (TypeError, ValueError):
         return jsonify({'error': 'invalid date'}), 400
 
     grade = Grade(student_id=student_id, subject_id=subject_id,
@@ -858,6 +875,8 @@ def set_period():
 
     if action == 'toggle':
         new_type = 'trimester' if get_period_type() == 'quarter' else 'quarter'
+        if new_type == 'trimester' and get_current_period() > 3:
+            set_setting('current_period', '3')
         set_setting('period_type', new_type)
         flash(f'Переключено на: {"четверти" if new_type == "quarter" else "триместры"} ✅',
               'success')
