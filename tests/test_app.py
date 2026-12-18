@@ -384,3 +384,29 @@ def test_homework_toggle(client, student_id, teacher_client, subject_id):
     rv = client.post(f'/student/complete_homework/{aid}',
                      headers={'X-Requested-With': 'XMLHttpRequest'})
     assert rv.get_json()['completed'] is False
+
+
+@pytest.mark.parametrize('uid', ['abc', '9' * 30])
+def test_invalid_login_id(client, uid):
+    assert _login(client, uid).status_code == 200
+
+
+def test_grade_validation(teacher_client, teacher_id, student_id, subject_id):
+    payload = {'student_id': student_id, 'subject_id': subject_id,
+               'date': '2026-12-18', 'value': 4}
+    for change in [{'value': True}, {'value': 4.5}, {'date': 42},
+                   {'student_id': teacher_id}, {'subject_id': -1}]:
+        assert teacher_client.post('/api/grades/cell', json=payload | change).status_code == 400
+    assert teacher_client.post('/api/grades/cell', json=[]).status_code == 400
+
+
+def test_switch_from_fourth_quarter(teacher_client):
+    with app.app_context():
+        set_setting('period_type', 'quarter')
+        set_setting('current_period', '4')
+    teacher_client.post('/teacher/settings/period', data={'action': 'toggle'})
+    with app.app_context():
+        assert get_setting('period_type') == 'trimester'
+        assert get_setting('current_period') == '3'
+        set_setting('period_type', 'quarter')
+        set_setting('current_period', '1')
